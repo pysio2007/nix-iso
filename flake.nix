@@ -1,0 +1,100 @@
+{
+  description = "Akaere's NixOS Live CD";
+
+  inputs = {
+    # 最新稳定版 NixOS
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+    home-manager = {
+      url = "github:nix-community/home-manager/release-26.05";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # catppuccin 主题；release-* 分支对应 NixOS 稳定版。
+    catppuccin = {
+      url = "github:catppuccin/nix/release-26.05";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # xmtr 网络诊断工具
+    xmtr = {
+      url = "github:Alice39s/xmtr";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    { self, nixpkgs, ... }@inputs:
+    let
+      inherit (nixpkgs) lib;
+      system = "x86_64-linux";
+
+      # 所有启动项共用同一个 nixpkgs 实例，避免每个系统各自求值一遍 nixpkgs。
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfree = true;
+      };
+
+      # 每个启动项是一个独立的 NixOS 系统，彼此只差这三个维度；
+      # 复制到内存（copytoram）只是内核参数，不单独成系统。
+      variants = lib.cartesianProduct {
+        kernel = [
+          "latest"
+          "lts"
+        ];
+        gpu = [
+          "generic"
+          "amd"
+          "nvidia"
+          "intel"
+        ];
+        desktop = [
+          "console"
+          "xfce"
+        ];
+      };
+
+      mkSystem =
+        variant:
+        lib.nixosSystem {
+          specialArgs = { inherit inputs; };
+          modules = [
+            { nixpkgs.pkgs = pkgs; }
+            { akaere.live = variant; }
+            ./modules
+          ];
+        };
+
+      # 名称形如 latest-nvidia-xfce，与 GRUB 菜单项的 id 一致。
+      systems = lib.listToAttrs (
+        map (v: lib.nameValuePair "${v.kernel}-${v.gpu}-${v.desktop}" (mkSystem v)) variants
+      );
+    in
+    {
+      nixosConfigurations = systems;
+
+      packages.${system} = rec {
+        iso = pkgs.callPackage ./iso {
+          inherit nixpkgs systems;
+          buildDate = lib.substring 0 8 (self.lastModifiedDate or "19700101");
+          revision = self.shortRev or self.dirtyShortRev or "dirty";
+        };
+        default = iso;
+
+        # QEMU 启动测试：nix run .#boot-test -- result/iso/<iso> [用例名 ...]
+        boot-test = pkgs.writeShellApplication {
+          name = "boot-test";
+          runtimeInputs = [
+            pkgs.qemu_kvm
+            pkgs.python3
+          ];
+          text = ''
+            export OVMF=${pkgs.OVMF.fd}/FV/OVMF.fd
+            exec python3 -u ${./tests/boot-test.py} "$@"
+          '';
+        };
+      };
+
+      formatter.${system} = pkgs.nixfmt-tree;
+    };
+}

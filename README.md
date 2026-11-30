@@ -1,0 +1,129 @@
+# Akaere's NixOS Live CD
+
+基于 NixOS 26.05（最新稳定版）的 Live CD：**一个 ISO**，通过 GRUB 启动菜单选择桌面、GPU 驱动栈、内核和是否复制到内存。由 GitHub Actions 自动构建。
+
+## 下载
+
+打开仓库的 [Actions](../../actions/workflows/build.yml) 页面，选择一次成功的运行，在 Artifacts 中下载 `akaere-nixos-live-…`（内含 ISO 与 `SHA256SUMS`，保留 14 天）。
+
+写入 U 盘：
+
+```sh
+sudo dd if=akaere-nixos-live-*.iso of=/dev/sdX bs=4M status=progress oflag=sync
+```
+
+ISO 同时支持 BIOS 与 UEFI（光盘与 U 盘），**不支持 Secure Boot**，启动前请在固件里关闭。
+
+## 启动菜单
+
+```
+Console                                  ← 默认，10 秒后自动启动
+Console (copy to RAM)
+XFCE Desktop
+XFCE Desktop (copy to RAM)
+GPU: AMD (ROCm)  >         Console / XFCE，各含 copy to RAM
+GPU: NVIDIA (CUDA)  >
+GPU: Intel (oneAPI)  >
+Linux 6.x LTS kernel  >    与上面相同的整套启动项，换成 LTS 内核
+Troubleshooting  >         nomodeset、串口控制台（ttyS0, 115200）、详细启动日志
+Memtest86+ (RAM test)
+UEFI Shell                 （仅 UEFI）
+UEFI Firmware Settings     （仅 UEFI）
+Reboot
+Shut down
+```
+
+菜单按键：`↑↓` 选择，`Enter` 启动，`Esc` 返回上级，`e` 编辑内核参数，`c` 进入 GRUB 命令行，`t` 切换为纯文本菜单（显卡不支持图形模式时）。有串口时菜单同时输出到 `ttyS0`。
+
+| 维度 | 选项 | 说明 |
+| --- | --- | --- |
+| 内核 | 最新稳定内核（默认） / LTS | `linuxPackages_latest` / `linuxPackages`；ZFS 只在 LTS 启动项中提供 |
+| 桌面 | Console / XFCE | XFCE 由 LightDM 自动登录，附带 Firefox、GParted |
+| GPU | 通用 / AMD / NVIDIA / Intel | 见下文 |
+| 复制到内存 | 否 / 是 | `copytoram`：开机时把系统（ISO 中的 `nix-store.squashfs`，约等于 ISO 体积）读进内存，之后即可拔掉 U 盘；内存需明显大于 ISO 体积 |
+
+GPU 启动项：
+
+- **通用**：内核自带驱动（amdgpu、i915/xe、nouveau）与 Mesa，适合任何机器。
+- **AMD**：ROCm（HIP 运行时、OpenCL）、`rocminfo`、`rocm-smi`、`amdgpu_top`。
+- **NVIDIA**：官方驱动（开源内核模块，需 Turing / RTX 20 及更新的 GPU；更老的卡用通用启动项）、CUDA 工具包、`nvidia-smi`、`gpu-burn`。
+- **Intel**：Level Zero / OpenCL 计算运行时、VA-API 媒体驱动、`intel_gpu_top`。
+
+三家 GPU 启动项都带有 `nvtop`、`clinfo`、`clpeak`、`vulkaninfo`、`glxinfo`、`memtest_vulkan`、`vainfo`、`vdpauinfo`、`xmrig`。
+
+## 默认设置
+
+- 用户 `live`，密码 `live`，免密 `sudo`；`root` 无密码。
+- 所有 tty 与串口控制台自动登录 `live`。
+- SSH 已开启：`ssh live@<IP>`（密码 `live`）。root 需先 `sudo passwd root` 才能通过 SSH 登录。
+- 网络由 NetworkManager 管理，无线网络用 `nmtui` 连接。
+- 登录后显示横幅：启动项、系统、CPU、内存、IP。
+- Shell：fish + starship（Catppuccin Macchiato）+ fzf.fish + grc，tmux 前缀键为 `Ctrl+A`。登录 shell 仍是 bash，交互时自动切换到 fish。
+- 时区 Asia/Shanghai，语言 en_US.UTF-8，区域格式 zh_CN.UTF-8。
+- 日志只存内存；挂起键、休眠键和合盖不做任何动作；zram 交换（zstd）。
+- 内置 Nix（已开启 flakes）与 `nixos-install`，可以直接在 Live 环境里安装 NixOS。
+- 已开启 QEMU、VMware 客户机服务；Hyper-V 驱动按需自动加载。
+
+starship 的图标需要 Nerd Font：XFCE 终端已配置 JetBrainsMono Nerd Font；Linux 原生 tty 的字体没有这些字形，图标会显示为方块，通过 SSH 从装有 Nerd Font 的终端连接即可正常显示。
+
+## 软件
+
+| 类别 | 软件 |
+| --- | --- |
+| 硬件信息 / 固件 | dmidecode、lspci、lsusb、hwdata、lm_sensors、fwupd、mstflint、ipmitool、全部固件与 CPU 微码 |
+| 磁盘 | smartmontools、nvme-cli、hdparm、storcli、partclone、cryptsetup、xfsprogs、btrfs-progs、ntfs-3g、exfatprogs、parted、gdisk、testdisk、ddrescue、pv |
+| 压力测试 / 跑分 | s-tui、stress、sysbench、memtester、mbw、stressapptest、y-cruncher、fio |
+| 监控 | btop、htop、fastfetch |
+| 终端 | fish、starship、tmux、zellij、carapace |
+| 编辑器 | neovim、vim、nano |
+| 网络 | curl、wget、nmap、ethtool、iperf3、nexttrace、xmtr、traceroute、dig、dufs、tcpdump、socat |
+| 其它 | git、jq、tree、gnupg、ffmpeg、zip、unzip、7zz、zstd |
+
+## 本地构建
+
+需要开启 flakes 的 Nix（x86_64-linux）。所有启动项的闭包解压后有几十 GB，请预留足够的磁盘空间。
+
+```sh
+nix build .#iso
+ls result/iso/
+```
+
+单独构建某个启动项的系统（名称为 `<kernel>-<gpu>-<desktop>`，如 `latest-nvidia-xfce`、`lts-generic-console`）：
+
+```sh
+nix build .#nixosConfigurations.latest-generic-console.config.system.build.toplevel
+```
+
+更新软件包与内核：`nix flake update`，提交 `flake.lock` 后 CI 会重新构建。
+
+## 测试
+
+`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 `/iso` 在 tmpfs 上。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、三家 GPU、LTS 内核与复制到内存。
+
+```sh
+nix run .#boot-test -- result/iso/*.iso                      # 全部用例
+nix run .#boot-test -- result/iso/*.iso uefi-xfce bios-usb-console   # 指定用例
+```
+
+CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 Artifacts 中）。
+
+## 结构
+
+| 路径 | 作用 |
+| --- | --- |
+| `flake.nix` | 输入、启动项矩阵（内核 × GPU × 桌面，共 16 个系统）、`packages.x86_64-linux.iso` |
+| `modules/live.nix` | Live 环境：账户、自动登录、SSH、网络、日志、zram、虚拟机服务 |
+| `modules/packages.nix` | 所有启动项共有的软件包 |
+| `modules/kernel.nix` | 最新 / LTS 内核 |
+| `modules/xfce.nix` | XFCE 桌面 |
+| `modules/gpu/` | 通用 GPU 工具与 AMD / NVIDIA / Intel 驱动栈 |
+| `modules/shell/` | fish、starship、tmux（Home Manager，`live` 与 `root` 共用） |
+| `modules/banner.nix` | 登录横幅 |
+| `modules/locale.nix` | 时区与语言 |
+| `modules/xmtr.nix` | xmtr（免 sudo 的 raw socket 权限） |
+| `pkgs/` | nixpkgs 中没有的软件包 |
+| `iso/` | ISO 打包：zstd 压缩的 squashfs Nix store、GRUB（BIOS + UEFI）、启动菜单与主题 |
+| `tests/boot-test.py` | QEMU 启动测试（`nix run .#boot-test`） |
+| `.github/workflows/build.yml` | CI：推送到 `main` 或手动触发时构建 ISO、上传为 Artifact，并运行启动测试 |
+
+所有启动项共用同一个 squashfs，相同的 store 路径只存一份。
