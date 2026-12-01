@@ -43,22 +43,31 @@
 
       # 每个启动项是一个独立的 NixOS 系统，彼此只差这三个维度；
       # 复制到内存（copytoram）只是内核参数，不单独成系统。
-      variants = lib.cartesianProduct {
-        kernel = [
-          "latest"
-          "lts"
+      # 完整版是内核 × GPU × 桌面的全部组合，另加一个给小内存机器的最小镜像（LTS 内核、通用驱动）。
+      variants =
+        lib.cartesianProduct {
+          kernel = [
+            "latest"
+            "lts"
+          ];
+          gpu = [
+            "generic"
+            "amd"
+            "nvidia"
+            "intel"
+          ];
+          desktop = [
+            "console"
+            "xfce"
+          ];
+        }
+        ++ [
+          {
+            kernel = "lts";
+            gpu = "generic";
+            desktop = "minimal";
+          }
         ];
-        gpu = [
-          "generic"
-          "amd"
-          "nvidia"
-          "intel"
-        ];
-        desktop = [
-          "console"
-          "xfce"
-        ];
-      };
 
       mkSystem =
         variant:
@@ -68,6 +77,7 @@
             { nixpkgs.pkgs = pkgs; }
             { akaere.live = variant; }
             ./modules
+            (if variant.desktop == "minimal" then ./modules/minimal.nix else ./modules/full.nix)
           ];
         };
 

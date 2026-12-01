@@ -20,11 +20,15 @@ let
     nvidia = "NVIDIA (CUDA)";
     intel = "Intel (oneAPI / Level Zero)";
   };
-  desktopNames = {
-    console = "Console";
-    xfce = "XFCE";
-  };
   kernelName = "Linux ${kernel.version}${lib.optionalString (live.kernel == "lts") " LTS"}";
+  edition =
+    {
+      console = "Console · ${gpuNames.${live.gpu}}";
+      xfce = "XFCE · ${gpuNames.${live.gpu}}";
+      minimal = "Minimal (low memory)";
+    }
+    .${live.desktop}
+    + " · ${kernelName}";
 
   logo = pkgs.writeText "banner-logo" ''
       \\  \\ //
@@ -70,7 +74,7 @@ let
     rows_of() { local label=$1 line; shift; while IFS= read -r line; do [ -n "$line" ] || continue; row "$label" "$line"; label=""; done <<<"$1"; }
 
     rows+=("''${bold}AKAERE'S NIXOS LIVE CD''${reset}" "----------------------")
-    row Edition "${desktopNames.${live.desktop}} · ${gpuNames.${live.gpu}} · ${kernelName}"
+    row Edition "${edition}"
     boot="from $(findmnt -no SOURCE /iso 2>/dev/null)"
     grep -qw copytoram /proc/cmdline && boot="copied to RAM"
     row OS "NixOS ${config.system.nixos.label} (${config.system.nixos.codeName}), $boot"
@@ -93,7 +97,7 @@ let
     row CPU "''${sockets:-1}x ''${model:-$(uname -m)} (''${cores:-?} cores / $threads threads)"
 
     # 内存：总量与内存条插槽占用
-    memory=$(awk '/^MemTotal:/ { printf "%.1f GiB", $2 / 1048576 }' /proc/meminfo)
+    memory=$(awk '/^MemTotal:/ { if ($2 < 1048576) printf "%d MiB", $2 / 1024; else printf "%.1f GiB", $2 / 1048576 }' /proc/meminfo)
     slots=$(dmidecode -t 17 2>/dev/null | awk '
       /^Memory Device/ { n++ }
       /^\tSize: [0-9]/ { used++; size[$2 " " $3]++ }
@@ -126,6 +130,9 @@ let
     fi
 
     row Login "live / live (sudo without password), root has no password"
+    ${lib.optionalString (live.desktop == "minimal") ''
+      row Wi-Fi "iwctl station wlan0 connect <SSID> (wired networks use DHCP automatically)"
+    ''}
 
     # Logo 与信息两列并排，行数不同时用空行补齐。
     mapfile -t logo < ${logo}

@@ -30,7 +30,8 @@ LOG_DIR = os.environ.get("BOOT_TEST_LOGS", "boot-test-logs")
 JOBS = int(os.environ.get("BOOT_TEST_JOBS", "2"))
 
 # 菜单位置（见 iso/default.nix）：顶层 0 Console、1 Console (copy to RAM)、2 XFCE、
-# 3 XFCE (copy to RAM)、4 AMD >、5 NVIDIA >、6 Intel >、7 LTS >；子菜单内顺序相同。
+# 3 XFCE (copy to RAM)、4 Minimal、5 AMD >、6 NVIDIA >、7 Intel >、8 LTS >；
+# GPU 与 LTS 子菜单内同样从 Console、Console (copy to RAM)、XFCE … 开始（没有 Minimal）。
 CASES = [
     # 名称, 固件, 介质, 菜单路径, 允许 degraded（GPU 启动项在没有该 GPU 的虚拟机里可能有服务失败）
     ("bios-cdrom-console", "bios", "cdrom", [0], False),
@@ -38,12 +39,17 @@ CASES = [
     ("uefi-cdrom-console", "uefi", "cdrom", [0], False),
     ("uefi-usb-console", "uefi", "usb", [0], False),
     ("uefi-xfce", "uefi", "cdrom", [2], False),
-    ("uefi-lts-console-copytoram", "uefi", "cdrom", [7, 1], False),
-    ("uefi-amd-console", "uefi", "cdrom", [4, 0], True),
-    ("uefi-nvidia-xfce", "uefi", "cdrom", [5, 2], True),
-    ("uefi-intel-console", "uefi", "cdrom", [6, 0], True),
-    ("uefi-lts-nvidia-console", "uefi", "cdrom", [7, 5, 0], True),
+    ("uefi-lts-console-copytoram", "uefi", "cdrom", [8, 1], False),
+    ("uefi-amd-console", "uefi", "cdrom", [5, 0], True),
+    ("uefi-nvidia-xfce", "uefi", "cdrom", [6, 2], True),
+    ("uefi-intel-console", "uefi", "cdrom", [7, 0], True),
+    ("uefi-lts-nvidia-console", "uefi", "cdrom", [8, 5, 0], True),
+    # 最小镜像在宣称的最低内存下运行
+    ("bios-cdrom-minimal", "bios", "cdrom", [4], False),
+    ("uefi-usb-minimal", "uefi", "usb", [4], False),
 ]
+# 最小镜像在 GRUB 菜单里写明的最低内存（MiB），测试就用这么多内存启动。
+MINIMAL_MEMORY = 256
 
 print_lock = threading.Lock()
 
@@ -104,9 +110,10 @@ class VM:
                 self.log_file.flush()
 
     def run(self, command, tag, timeout=120):
-        """在 fish 里执行命令，返回打印在 <tag>:…:<tag> 之间的输出。"""
-        # 命令替换放在双引号里，输出为空时也是一个参数；回显的命令行里没有 "<tag>:"，不会误匹配。
-        self.send(f"printf '%s:%s:%s\\n' {tag} \"$({command} 2>&1 | string join ' ')\" {tag}\r".encode())
+        """在登录 shell（完整版是 fish，最小镜像是 bash）里执行命令，返回打印在 <tag>:…:<tag> 之间的输出。"""
+        # 写法对 fish 与 bash 都有效。命令替换放在双引号里，输出为空时也是一个参数；
+        # 回显的命令行里没有 "<tag>:"，不会误匹配。
+        self.send(f"printf '%s:%s:%s\\n' {tag} \"$({command} 2>&1 | tr '\\n' ' ')\" {tag}\r".encode())
         m = self.expect(tag.encode() + rb":(.*?):" + tag.encode(), timeout)
         return m.group(1).decode(errors="replace").strip()
 
@@ -131,14 +138,38 @@ class VM:
             os.remove(self.monitor_path)
 
 
+def check_title(name, title):
+    """确认按菜单路径打开的正是用例名对应的启动项（菜单顺序变了而测试没跟着改时会在这里失败）。"""
+    parts = set(name.split("-"))
+    expected = {
+        "LTS": "lts" in parts,
+        "AMD": "amd" in parts,
+        "NVIDIA": "nvidia" in parts,
+        "Intel": "intel" in parts,
+        "Console": "console" in parts,
+        "XFCE": "xfce" in parts,
+        "Minimal": "minimal" in parts,
+        "copy to RAM": "copytoram" in parts,
+    }
+    wrong = [word for word, want in expected.items() if (word in title) != want]
+    if wrong:
+        raise Failure(f"menu path opened {title!r}, which does not match the case ({', '.join(wrong)})")
+
+
 def run_case(iso, name, firmware, media, path, allow_degraded):
     copytoram = name.endswith("copytoram")
     # 复制到内存只复制该启动项的闭包（压缩存放在 zram 里），不随 ISO 大小增长。
-    memory = 8192 if copytoram else 4096
+    if copytoram:
+        memory = 8192
+    elif "minimal" in name:
+        memory = MINIMAL_MEMORY
+    else:
+        memory = 4096
     case_dir = os.path.join(LOG_DIR, name)
     os.makedirs(case_dir, exist_ok=True)
 
-    result = {"name": name, "ok": False, "kernel": "", "state": "", "failed_units": "", "error": ""}
+    result = {"name": name, "ok": False, "memory_mib": memory, "ram_used_mib": None,
+              "kernel": "", "state": "", "failed_units": "", "error": ""}
     start = time.monotonic()
     vm = VM(iso, firmware, media, memory, case_dir)
     try:
@@ -165,6 +196,8 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
         # 编辑选中的启动项：光标起始于 setparams 行，下面是一个空行，再下面才是 linux 行；
         # 下移两行，Ctrl+E 到行尾追加参数，Ctrl+X 启动。
         vm.send(b"e")
+        title = vm.expect(rb"setparams '([^']*)'", 30).group(1).decode(errors="replace")
+        check_title(name, title)
         time.sleep(1.5)
         vm.send(DOWN + DOWN)
         time.sleep(0.5)
@@ -179,25 +212,31 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
         vm.screenshot("boot")
 
         vm.expect(rb"login: live \(automatic login\)", 600)
-        time.sleep(10)  # 等 bash 切换到 fish、starship 初始化
+        time.sleep(10)  # 等完整版的 bash 切换到 fish、starship 初始化
         vm.send(b"\r")
 
         state = vm.run("systemctl is-system-running --wait", "STATE", timeout=300)
         result["state"] = state
         result["failed_units"] = vm.run("systemctl --failed --plain --no-legend", "FAILED")
         result["kernel"] = vm.run("uname -r", "KERNEL")
-        # tty1（kmscon）上的横幅与提示符，或 XFCE 桌面
+        # 开机完成后实际占用的内存（MemTotal − MemAvailable）
+        result["ram_used_mib"] = int(vm.run(
+            "awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print int((t - a) / 1024) }' /proc/meminfo",
+            "RAM",
+        ))
+        # tty1 上的横幅与提示符，或 XFCE 桌面
         time.sleep(5)
         vm.screenshot("desktop")
         if state != "running" and not (allow_degraded and state == "degraded"):
             raise Failure(f"system state is {state!r}")
 
-        # bootvine 在开机时运行（sysinit.target 拉起），开机完成后退出；检查它启动过且正常结束。
-        bootvine = vm.run("systemctl show -P Result,ExecMainStartTimestampMonotonic bootvine.service", "BOOTVINE")
-        # systemctl show 按自身顺序逐行输出属性值，这里不依赖顺序。
-        values = bootvine.split()
-        if "success" not in values or not any(v.isdigit() and v != "0" for v in values):
-            raise Failure(f"bootvine did not run: {bootvine!r}")
+        if "minimal" not in name:
+            # bootvine 在开机时运行（sysinit.target 拉起），开机完成后退出；检查它启动过且正常结束。
+            bootvine = vm.run("systemctl show -P Result,ExecMainStartTimestampMonotonic bootvine.service", "BOOTVINE")
+            # systemctl show 按自身顺序逐行输出属性值，这里不依赖顺序。
+            values = bootvine.split()
+            if "success" not in values or not any(v.isdigit() and v != "0" for v in values):
+                raise Failure(f"bootvine did not run: {bootvine!r}")
 
         if "xfce" in name:
             dm = vm.run("systemctl is-active display-manager", "DM")
@@ -223,7 +262,8 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
     with print_lock:
         print(f"==> {name}: {'ok' if result['ok'] else 'FAIL'} ({result['seconds']}s)")
         print(f"     kernel {result['kernel'] or '-'}, state {result['state'] or '-'}, "
-              f"failed units: {result['failed_units'] or '-'}")
+              f"RAM used {result['ram_used_mib'] if result['ram_used_mib'] is not None else '-'}"
+              f"/{memory} MiB, failed units: {result['failed_units'] or '-'}")
         if not result["ok"]:
             print(f"     FAILED: {result['error']}")
             print("     ---- serial log (tail) ----")
@@ -236,8 +276,8 @@ def write_results(results):
     with open(os.path.join(LOG_DIR, "results.json"), "w") as f:
         json.dump(results, f, indent=2)
     lines = [
-        "| Case | Result | Time | Kernel | State | Failed units | Screenshots |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Case | Result | Time | Kernel | State | RAM used / VM | Failed units | Screenshots |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in results:
         cells = [
@@ -246,6 +286,7 @@ def write_results(results):
             f"{r['seconds']}s",
             r["kernel"] or "-",
             r["state"] or "-",
+            f"{r['ram_used_mib'] if r['ram_used_mib'] is not None else '-'} / {r['memory_mib']} MiB",
             r["failed_units"].replace("|", "\\|") or "-",
             ", ".join(r["screenshots"]) or "-",
         ]

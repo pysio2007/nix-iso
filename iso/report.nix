@@ -43,6 +43,9 @@ let
     in
     if lib.length set == lib.length names then
       "all"
+    # 最小镜像只有一个系统，不按维度描述
+    else if present "desktop" == [ "minimal" ] then
+      "Minimal"
     else if product == lib.length set then
       lib.concatMapStringsSep " · " (
         dim: lib.concatMapStringsSep " / " (v: valueNames.${v} or v) (present dim)

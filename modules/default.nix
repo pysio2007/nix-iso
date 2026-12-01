@@ -1,20 +1,13 @@
-# Live 系统入口：所有启动项共用，启动项之间只差 akaere.live.{kernel,gpu,desktop}。
+# 所有启动项共用的部分；flake 再按启动项加入 ./full.nix（完整版）或 ./minimal.nix（最小镜像）。
+# 启动项之间只差 akaere.live.{kernel,gpu,desktop}。
 { lib, ... }:
 
 {
   imports = [
     ./live.nix
     ./locale.nix
-    ./copytoram.nix
-    ./packages.nix
-    ./extra-packages.nix
-    ./tty.nix
     ./banner.nix
-    ./xmtr.nix
-    ./shell
     ./kernel.nix
-    ./xfce.nix
-    ./gpu
   ];
 
   options.akaere.live = {
@@ -38,8 +31,9 @@
       type = lib.types.enum [
         "console"
         "xfce"
+        "minimal"
       ];
-      description = "console = 纯终端；xfce = 自动登录 XFCE 桌面。";
+      description = "console = 纯终端；xfce = 自动登录 XFCE 桌面；minimal = 给小内存机器的最小镜像（见 ./minimal.nix）。";
     };
   };
 }

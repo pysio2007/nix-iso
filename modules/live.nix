@@ -1,7 +1,7 @@
-# Live 环境基础：从 ISO 启动（iso-image.nix 提供挂载 / copytoram / Nix 数据库注册）、
-# 账户、自动登录、网络与常驻服务。
+# Live 环境基础（所有启动项共用，含最小镜像）：从 ISO 启动（iso-image.nix 提供挂载 / copytoram /
+# Nix 数据库注册）、账户、自动登录、SSH、日志与 zram。
 {
-  inputs,
+  config,
   lib,
   modulesPath,
   ...
@@ -13,11 +13,7 @@
     "${modulesPath}/installer/cd-dvd/iso-image.nix"
     "${modulesPath}/profiles/base.nix"
     "${modulesPath}/installer/scan/not-detected.nix"
-    inputs.bootvine.nixosModules.default
   ];
-
-  # 开机时在控制台上显示 systemd 任务的依赖树（initrd 与 stage 2）；需要 systemd initrd（26.05 默认）。
-  services.bootvine.enable = true;
 
   # ISO 卷标：initrd 按它找启动介质，../iso 也从这里读取，所有启动项必须一致。
   isoImage.volumeID = "AKAERE_NIXOS_LIVE";
@@ -29,7 +25,6 @@
   hardware.enableAllFirmware = true;
 
   networking.hostName = "akaere-live";
-  networking.networkmanager.enable = true;
 
   # 账户：live / live（免密 sudo），root 空密码。
   users.users.live = {
@@ -82,29 +77,31 @@
   zramSwap = {
     enable = true;
     algorithm = "zstd";
-    memoryPercent = 100;
+    memoryPercent = lib.mkDefault 100;
   };
-
-  # 虚拟机（Hyper-V 驱动由 enableAllHardware 提供、按需自动加载；hypervGuest 会在 initrd 里强制加载，
-  # 非 Hyper-V 机器上每次开机都报错，因此不开启）
-  services.qemuGuest.enable = true;
-  virtualisation.vmware.guest.enable = true;
-
-  services.fwupd.enable = true;
 
   nix.settings.experimental-features = [
     "nix-command"
     "flakes"
   ];
 
+  # 开机时登记进 Nix 数据库（tmpfs 上）的只有当前启动项的闭包，而不是 ISO 里全部系统：
+  # 数据库更小、开机更快。复制到内存时 /iso 已清空，squashfs 的位置上本来就只有这一份清单。
+  systemd.services.register-nix-paths.script = lib.mkForce ''
+    registration=/iso/boot/closures/$(basename "$(readlink -f /run/current-system)")/registration
+    [ -e "$registration" ] || registration=/nix/store/nix-path-registration
+    ${lib.getExe' config.nix.package.out "nix-store"} --load-db < "$registration"
+
+    # nixos-rebuild also requires a "system" profile and an /etc/NIXOS tag.
+    touch /etc/NIXOS
+    ${lib.getExe' config.nix.package.out "nix-env"} -p /nix/var/nix/profiles/system --set /run/current-system
+  '';
+
   # 不让 systemd-pstore 把固件里的崩溃记录搬进（不持久的）/var 后删掉。
   environment.etc."systemd/pstore.conf".text = ''
     [PStore]
     Unlink=no
   '';
-
-  # 运行厂商提供的预编译二进制（固件工具、测试程序等）。
-  programs.nix-ld.enable = true;
 
   system.stateVersion = "26.05";
 }

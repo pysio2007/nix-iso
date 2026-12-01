@@ -145,13 +145,18 @@ let
       }
     ) desktops;
 
-  # 一个内核下的全部启动项：通用驱动在当前层，三家 GPU 各一个子菜单。
+  # 一个内核下的全部启动项：通用驱动在当前层（之后可插入 extra），三家 GPU 各一个子菜单。
   kernelEntries =
-    { kernel, prefix }:
+    {
+      kernel,
+      prefix,
+      extra ? "",
+    }:
     desktopEntries {
       inherit kernel prefix;
       gpu = "generic";
     }
+    + extra
     + lib.concatMapStrings (
       gpu:
       submenu "${prefix}GPU: ${gpu.title} (${gpu.stack})  >" (desktopEntries {
@@ -229,6 +234,11 @@ let
     ${kernelEntries {
       kernel = "latest";
       prefix = "";
+      # 最小镜像只有一个系统（LTS 内核），放在顶层；内存小，不提供复制到内存。
+      extra = entry {
+        title = "Minimal · low memory (256 MB RAM or more)";
+        name = "lts-generic-minimal";
+      };
     }}
     ${submenu "Linux ${kernelVersion "lts"} LTS kernel  >" (kernelEntries {
       kernel = "lts";

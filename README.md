@@ -21,6 +21,7 @@ Console                                  ← 默认，10 秒后自动启动
 Console (copy to RAM)
 XFCE Desktop
 XFCE Desktop (copy to RAM)
+Minimal · low memory (256 MB RAM or more)   最小镜像，见下文
 GPU: AMD (ROCm)  >         Console / XFCE，各含 copy to RAM
 GPU: NVIDIA (CUDA)  >
 GPU: Intel (oneAPI)  >
@@ -50,6 +51,20 @@ GPU 启动项：
 - **Intel**：Level Zero / OpenCL 计算运行时、VA-API 媒体驱动、`intel_gpu_top`。
 
 三家 GPU 启动项都带有 `nvtop`、`clinfo`、`clpeak`、`vulkaninfo`、`glxinfo`、`memtest_vulkan`、`vainfo`、`vdpauinfo`、`xmrig`。
+
+### 最小镜像
+
+给 512 MB 及以下内存的老机器、小 VPS 用的救援启动项（LTS 内核），在虚拟机里实测 **256 MB 内存可以启动（BIOS 与 UEFI），开机后占用约 110 MB**；完整版 Console 在 512 MB 下开机后占用约 220 MB。只用 BIOS 启动时 192 MB 也能启动，再低就会在 initrd 解压阶段耗尽内存。
+
+| | 完整版 Console | 最小镜像 |
+| --- | --- | --- |
+| initrd（压缩 / 解压后） | 33 MB zstd / 89 MB | 22 MB xz -9e / 65 MB |
+| 闭包大小 | 4.2 GB | 2.2 GB（其中 0.9 GB 是只放在 ISO 上的固件） |
+| 网络 | NetworkManager | systemd-networkd（有线自动 DHCP）+ iwd（无线：`iwctl station wlan0 connect <SSID>`） |
+| 终端 | fish + starship、kmscon（Nerd Font） | bash、内核控制台 |
+| 常驻服务 | 含 Home Manager、bootvine、fwupd、虚拟机客户机服务等 | 只保留必需的；sshd 有连接时才启动 |
+
+另外：日志最多占 16 MB 内存；zram 交换为内存的 150%，并更积极地换出；不带 ZFS（守护进程与 ARC 太占内存）、文档和字体；不提供复制到内存。软件包是 base.nix 的救援工具（parted、gdisk、testdisk、ddrescue、cryptsetup、smartmontools、nvme-cli、tcpdump、vim 等）加 htop、tmux、ethtool、wget、pv、lm_sensors。
 
 ## 默认设置
 
@@ -99,7 +114,7 @@ nix build .#nixosConfigurations.latest-generic-console.config.system.build.tople
 
 ## 测试
 
-`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 Nix store 位于 zram 上、启动介质已释放。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、三家 GPU、LTS 内核与复制到内存。
+`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 Nix store 位于 zram 上、启动介质已释放，最小镜像用 256 MB 内存启动；每个用例都记录开机后占用的内存。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、最小镜像、三家 GPU、LTS 内核与复制到内存。
 
 ```sh
 nix run .#boot-test -- result/iso/*.iso                      # 全部用例
@@ -120,8 +135,10 @@ CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 
 
 | 路径 | 作用 |
 | --- | --- |
-| `flake.nix` | 输入、启动项矩阵（内核 × GPU × 桌面，共 16 个系统）、`packages.x86_64-linux.iso` |
-| `modules/live.nix` | Live 环境：账户、自动登录、SSH、网络、日志、zram、虚拟机服务、bootvine |
+| `flake.nix` | 输入、启动项矩阵（内核 × GPU × 桌面共 16 个系统，另加最小镜像）、`packages.x86_64-linux.iso` |
+| `modules/default.nix`、`modules/live.nix` | 所有启动项共用：账户、自动登录、SSH、日志、zram、横幅、内核、只登记当前启动项的 Nix 数据库 |
+| `modules/full.nix` | 完整版：软件包、终端个性化、kmscon、bootvine、NetworkManager、XFCE、GPU、复制到内存等 |
+| `modules/minimal.nix` | 最小镜像 |
 | `modules/tty.nix` | kmscon 控制台与字体 |
 | `modules/extra-packages.nix` | `pkgs/` 中自行打包的软件 |
 | `modules/packages.nix` | 所有启动项共有的软件包 |
