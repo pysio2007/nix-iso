@@ -65,15 +65,15 @@ GPU 启动项：
 - 内置 Nix（已开启 flakes）与 `nixos-install`，可以直接在 Live 环境里安装 NixOS。
 - 已开启 QEMU、VMware 客户机服务；Hyper-V 驱动按需自动加载。
 
-starship 的图标需要 Nerd Font：XFCE 终端已配置 JetBrainsMono Nerd Font；Linux 原生 tty 的字体没有这些字形，图标会显示为方块，通过 SSH 从装有 Nerd Font 的终端连接即可正常显示。
+tty 由 kmscon 接管，使用 Maple Mono NF CN 字体（TrueType、真彩色），可以显示 starship 的 Nerd Font 图标和中文；XFCE 终端使用同一字体。串口控制台仍是普通的 agetty。
 
 ## 软件
 
 | 类别 | 软件 |
 | --- | --- |
-| 硬件信息 / 固件 | dmidecode、lspci、lsusb、hwdata、lm_sensors、fwupd、mstflint、ipmitool、全部固件与 CPU 微码 |
-| 磁盘 | smartmontools、nvme-cli、hdparm、storcli、partclone、cryptsetup、xfsprogs、btrfs-progs、ntfs-3g、exfatprogs、parted、gdisk、testdisk、ddrescue、pv |
-| 压力测试 / 跑分 | s-tui、stress、sysbench、memtester、mbw、stressapptest、y-cruncher、fio |
+| 硬件信息 / 固件 | dmidecode、lspci、lsusb、hwdata、lm_sensors、fwupd、mstflint、NVIDIA MFT（`mst`、`mlxconfig`、`flint`、`mlxlink`、`mlxfwreset` 等，含 `mst_pci` 内核模块）、ipmitool、全部固件与 CPU 微码 |
+| 磁盘 | smartmontools、nvme-cli、hdparm、storcli、Clonezilla（`clonezilla`、`ocs-sr`）、partclone、cryptsetup、xfsprogs、btrfs-progs、ntfs-3g、exfatprogs、parted、gdisk、testdisk、ddrescue、pv |
+| 压力测试 / 跑分 | s-tui、stress、sysbench、memtester、mbw、Intel MLC（`mlc`）、stressapptest、y-cruncher、fio |
 | 监控 | btop、htop、fastfetch |
 | 终端 | fish、starship、tmux、zellij、carapace |
 | 编辑器 | neovim、vim、nano |
@@ -114,6 +114,8 @@ CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 
 | --- | --- |
 | `flake.nix` | 输入、启动项矩阵（内核 × GPU × 桌面，共 16 个系统）、`packages.x86_64-linux.iso` |
 | `modules/live.nix` | Live 环境：账户、自动登录、SSH、网络、日志、zram、虚拟机服务、bootvine |
+| `modules/tty.nix` | kmscon 控制台与字体 |
+| `modules/extra-packages.nix` | `pkgs/` 中自行打包的软件 |
 | `modules/packages.nix` | 所有启动项共有的软件包 |
 | `modules/kernel.nix` | 最新 / LTS 内核 |
 | `modules/xfce.nix` | XFCE 桌面 |
@@ -122,7 +124,7 @@ CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 
 | `modules/banner.nix` | 登录横幅 |
 | `modules/locale.nix` | 时区与语言 |
 | `modules/xmtr.nix` | xmtr（免 sudo 的 raw socket 权限） |
-| `pkgs/` | nixpkgs 中没有的软件包 |
+| `pkgs/` | nixpkgs 中没有的软件包：mbw、Intel MLC、NVIDIA MFT（含内核模块）、Clonezilla（含 DRBL 与新版 partclone） |
 | `iso/` | ISO 打包：zstd 压缩的 squashfs Nix store、GRUB（BIOS + UEFI）、启动菜单与主题 |
 | `tests/boot-test.py` | QEMU 启动测试（`nix run .#boot-test`） |
 | `.github/workflows/build.yml` | CI：推送到 `main` 或手动触发时构建 ISO、上传为 Artifact，并运行启动测试 |

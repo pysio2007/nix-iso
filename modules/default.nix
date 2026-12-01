@@ -6,6 +6,8 @@
     ./live.nix
     ./locale.nix
     ./packages.nix
+    ./extra-packages.nix
+    ./tty.nix
     ./banner.nix
     ./xmtr.nix
     ./shell

@@ -21,7 +21,6 @@
     storcli
     hdparm
     nvme-cli
-    partclone
     cryptsetup
     pv
 
@@ -30,7 +29,6 @@
     stress
     sysbench
     memtester
-    (callPackage ../pkgs/mbw.nix { })
     stressapptest
     y-cruncher
     fio

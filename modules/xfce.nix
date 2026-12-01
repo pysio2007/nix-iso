@@ -35,15 +35,13 @@ lib.mkIf (config.akaere.live.desktop == "xfce") {
     xfce4-whiskermenu-plugin
   ];
 
-  # 字体取自 /etc/nixos 的 modules/desktop/fonts.nix；终端用 Nerd Font 才能显示 starship 图标。
+  # 字体取自 /etc/nixos 的 modules/desktop/fonts.nix；终端用的 Maple Mono NF CN 由 ./tty.nix 安装。
   fonts = {
     packages = with pkgs; [
       wqy_zenhei
       noto-fonts
       noto-fonts-cjk-sans
       noto-fonts-color-emoji
-      jetbrains-mono
-      nerd-fonts.jetbrains-mono
     ];
 
     fontconfig.defaultFonts = {
@@ -68,7 +66,7 @@ lib.mkIf (config.akaere.live.desktop == "xfce") {
     <?xml version="1.0" encoding="UTF-8"?>
     <channel name="xfce4-terminal" version="1.0">
       <property name="font-use-system" type="bool" value="false"/>
-      <property name="font-name" type="string" value="JetBrainsMono Nerd Font Mono 11"/>
+      <property name="font-name" type="string" value="Maple Mono NF CN 11"/>
     </channel>
   '';
 }
