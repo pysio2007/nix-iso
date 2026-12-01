@@ -4,7 +4,8 @@
 { inputs, pkgs, ... }:
 
 let
-  xmtr = inputs.xmtr.packages.${pkgs.stdenv.hostPlatform.system}.xmtr;
+  # 跳过 xmtr 自带的测试：在 CI 上要多编译一遍（约 4 分钟），对打包没有帮助。
+  xmtr = inputs.xmtr.packages.${pkgs.stdenv.hostPlatform.system}.xmtr.overrideAttrs { doCheck = false; };
 in
 {
   users.groups.xmtr.members = [ "live" ];

@@ -9,42 +9,80 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  NIX_LOCAL_CACHE: ${{ github.workspace }}/../nix-local-cache
+  BOOT_TEST_LOGS: boot-test-logs
+  BOOT_TEST_JOBS: 2
+
 jobs:
   iso:
     name: Build ISO
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      # 所有启动项的闭包（含 CUDA、ROCm）解压后有几十 GB：删掉用不到的预装软件，
-      # 并把 /nix 放到 /mnt 的临时盘上（存在时）。
-      - name: Free disk space
+      # 所有启动项的闭包解压后约 30–40 GB；标准 runner 的根分区通常有 70 GB 以上空闲，
+      # 空间不够时才删预装软件（删除本身要好几分钟）。
+      - name: Check disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
-            /usr/local/share/boost /usr/local/.ghcup /usr/share/swift /opt/microsoft /opt/google
-          sudo docker system prune --all --force
-          if mountpoint -q /mnt; then
-            sudo mkdir -p /mnt/nix /nix
-            sudo mount --bind /mnt/nix /nix
+          df -h /
+          if [ "$(df --output=avail -B1G / | tail -n 1)" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+              /usr/local/share/boost /usr/local/.ghcup /usr/share/swift /opt/microsoft /opt/google
+            df -h /
           fi
-          df -h / /mnt
 
       - uses: actions/checkout@v7
 
       - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            max-substitution-jobs = 32
+            trusted-users = root runner
+
+      # 上次运行自行构建的路径（见 ci/nix-cache.sh）
+      - name: Restore local build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.NIX_LOCAL_CACHE }}
+          key: nix-local-${{ hashFiles('flake.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            nix-local-${{ hashFiles('flake.lock') }}-
+            nix-local-
 
       - name: Build ISO
-        run: nix build .#iso --print-build-logs
+        id: build
+        run: |
+          start=$(date +%s)
+          # shellcheck disable=SC2046
+          nix build .#iso --print-build-logs $(ci/nix-cache.sh options)
+          echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # 先保存缓存再测试：测试失败时下次构建仍能复用。只在 main 上保存，避免分支挤掉主线缓存。
+      - name: Update local build cache
+        if: github.ref == 'refs/heads/main'
+        run: echo "CACHE_STATS=$(ci/nix-cache.sh save | tail -n 1)" >> "$GITHUB_ENV"
+
+      - name: Save local build cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.NIX_LOCAL_CACHE }}
+          key: nix-local-${{ hashFiles('flake.lock') }}-${{ github.run_id }}
 
       # ISO 只做符号链接，不在磁盘上再复制一份。
       - name: Checksum
         run: |
           mkdir out
           ln -s "$(readlink -f result)"/iso/*.iso out/
+          cp -r "$(readlink -f result)"/report out/
           cd out
           sha256sum *.iso | tee SHA256SUMS
           echo "ISO_NAME=$(basename *.iso .iso)" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload ISO
+        id: upload-iso
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ISO_NAME }}
           path: out/
@@ -60,14 +98,33 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       # 在 QEMU 里启动各个启动项（BIOS/UEFI、光盘/U 盘、各桌面与 GPU、LTS、复制到内存），
-      # 检查能自动登录、systemd 正常运行。
+      # 检查能自动登录、systemd 正常运行，并截取 GRUB 菜单、开机过程与桌面的画面。
       - name: Boot test
-        run: nix run .#boot-test -- out/*.iso
+        id: test
+        run: |
+          start=$(date +%s)
+          status=0
+          nix run .#boot-test -- out/*.iso || status=$?
+          echo "TEST_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          exit $status
 
-      - uses: actions/upload-artifact@v7
-        if: always()
+      - name: Upload boot test logs
+        id: upload-logs
+        if: always() && steps.test.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
         with:
           name: boot-test-logs
-          path: boot-test-logs/
+          path: ${{ env.BOOT_TEST_LOGS }}/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Report
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+          ISO_ARTIFACT_URL: ${{ steps.upload-iso.outputs.artifact-url }}
+          LOGS_ARTIFACT_URL: ${{ steps.upload-logs.outputs.artifact-url }}
+          CACHE_RESTORED: ${{ steps.cache.outputs.cache-matched-key }}
+        run: |
+          RESULT=$([ -e result ] && readlink -f result || true) ci/report.sh >> "$GITHUB_STEP_SUMMARY"

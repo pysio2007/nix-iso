@@ -5,19 +5,29 @@
 GRUB 菜单同时输出到串口：测试按菜单路径选中启动项，按 e 在内核参数末尾追加
 console=ttyS0，再 Ctrl+X 启动；系统起来后串口上的 getty 自动登录 live（fish），
 在里面执行检查命令。
+
+输出（目录由 BOOT_TEST_LOGS 指定，默认 boot-test-logs/）：
+  <用例>/serial.log            完整串口输出
+  <用例>/{grub,boot,desktop}.png  显示器截图：GRUB 菜单、开机过程（bootvine）、开机完成后的 tty1 或 XFCE 桌面
+  results.json、results.md     各用例结果（CI 汇总到运行摘要）
+用例并行运行，并发数由 BOOT_TEST_JOBS 指定（默认 2）。
 """
 
+import json
 import os
 import re
 import select
+import socket
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 OVMF = os.environ["OVMF"]
 DOWN = b"\x1b[B"
-# 每个用例的完整串口输出
 LOG_DIR = os.environ.get("BOOT_TEST_LOGS", "boot-test-logs")
+JOBS = int(os.environ.get("BOOT_TEST_JOBS", "2"))
 
 # 菜单位置（见 iso/default.nix）：顶层 0 Console、1 Console (copy to RAM)、2 XFCE、
 # 3 XFCE (copy to RAM)、4 AMD >、5 NVIDIA >、6 Intel >、7 LTS >；子菜单内顺序相同。
@@ -35,17 +45,21 @@ CASES = [
     ("uefi-lts-nvidia-console", "uefi", "cdrom", [7, 5, 0], True),
 ]
 
+print_lock = threading.Lock()
+
 
 class Failure(Exception):
     pass
 
 
 class VM:
-    def __init__(self, iso, firmware, media, memory_mib, log_path):
+    def __init__(self, iso, firmware, media, memory_mib, case_dir):
+        self.case_dir = case_dir
+        self.monitor_path = os.path.join(case_dir, "monitor.sock")
         args = [
             "qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "2",
             "-m", str(memory_mib), "-display", "none", "-vga", "std",
-            "-serial", "stdio", "-monitor", "none",
+            "-serial", "stdio", "-monitor", f"unix:{self.monitor_path},server,nowait",
             "-nic", "user,model=virtio-net-pci",
         ]
         if firmware == "uefi":
@@ -60,7 +74,8 @@ class VM:
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.buf = b""
         self.log = b""
-        self.log_file = open(log_path, "wb")
+        self.log_file = open(os.path.join(case_dir, "serial.log"), "wb")
+        self.screenshots = []
 
     def send(self, data):
         self.proc.stdin.write(data)
@@ -95,23 +110,47 @@ class VM:
         m = self.expect(tag.encode() + rb":(.*?):" + tag.encode(), timeout)
         return m.group(1).decode(errors="replace").strip()
 
+    def screenshot(self, name):
+        """经 QEMU 监视器截取显示器画面；截图失败不影响测试结果。"""
+        path = os.path.join(self.case_dir, f"{name}.png")
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(self.monitor_path)
+                s.sendall(f"screendump {path} -f png\n".encode())
+                time.sleep(1)
+            if os.path.exists(path):
+                self.screenshots.append(os.path.basename(path))
+        except OSError:
+            pass
+
     def close(self):
         self.proc.kill()
         self.proc.wait()
         self.log_file.close()
+        if os.path.exists(self.monitor_path):
+            os.remove(self.monitor_path)
 
 
 def run_case(iso, name, firmware, media, path, allow_degraded):
     copytoram = name.endswith("copytoram")
     # 复制到内存只复制该启动项的闭包（压缩存放在 zram 里），不随 ISO 大小增长。
     memory = 8192 if copytoram else 4096
+    case_dir = os.path.join(LOG_DIR, name)
+    os.makedirs(case_dir, exist_ok=True)
 
-    os.makedirs(LOG_DIR, exist_ok=True)
-    vm = VM(iso, firmware, media, memory, os.path.join(LOG_DIR, f"{name}.log"))
+    result = {"name": name, "ok": False, "kernel": "", "state": "", "failed_units": "", "error": ""}
+    start = time.monotonic()
+    vm = VM(iso, firmware, media, memory, case_dir)
     try:
         # GRUB 菜单出现后，按路径逐层选中；先按一次方向键停住倒计时。
         vm.expect(rb"Console \(copy to RAM\)", 120)
         time.sleep(1)
+        # 下、上各按一次：停住倒计时，光标回到第一项，再截图。
+        vm.send(DOWN)
+        time.sleep(0.3)
+        vm.send(b"\x1b[A")
+        time.sleep(0.5)
+        vm.screenshot("grub")
         for depth, index in enumerate(path):
             vm.send(DOWN)
             time.sleep(0.3)
@@ -133,14 +172,23 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
         time.sleep(0.5)
         vm.send(b"\x18")
 
+        # 开机过程中 bootvine 在显示器上画依赖树；它接管控制台后 systemd 不再往串口打印状态，
+        # 所以以最早出现的 "Reached target" 为准，稍等片刻再截图。
+        vm.expect(rb"Reached target", 600)
+        time.sleep(2)
+        vm.screenshot("boot")
+
         vm.expect(rb"login: live \(automatic login\)", 600)
         time.sleep(10)  # 等 bash 切换到 fish、starship 初始化
         vm.send(b"\r")
 
         state = vm.run("systemctl is-system-running --wait", "STATE", timeout=300)
-        failed = vm.run("systemctl --failed --plain --no-legend", "FAILED")
-        kernel = vm.run("uname -r", "KERNEL")
-        print(f"     kernel {kernel}, state {state}, failed units: {failed or '-'}")
+        result["state"] = state
+        result["failed_units"] = vm.run("systemctl --failed --plain --no-legend", "FAILED")
+        result["kernel"] = vm.run("uname -r", "KERNEL")
+        # tty1（kmscon）上的横幅与提示符，或 XFCE 桌面
+        time.sleep(5)
+        vm.screenshot("desktop")
         if state != "running" and not (allow_degraded and state == "degraded"):
             raise Failure(f"system state is {state!r}")
 
@@ -163,15 +211,47 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
             iso_fs = vm.run("findmnt -no FSTYPE /iso", "ISOFS")
             if iso_fs != "tmpfs":
                 raise Failure(f"/iso is {iso_fs!r}, expected the empty tmpfs")
-        return True
+        result["ok"] = True
     except Failure as e:
-        print(f"     FAILED: {e}")
-        tail = vm.log[-6000:].decode(errors="replace")
-        print("     ---- serial log (tail) ----")
-        print(tail)
-        return False
+        result["error"] = str(e)
+        vm.screenshot("failure")
     finally:
         vm.close()
+        result["seconds"] = round(time.monotonic() - start)
+        result["screenshots"] = vm.screenshots
+
+    with print_lock:
+        print(f"==> {name}: {'ok' if result['ok'] else 'FAIL'} ({result['seconds']}s)")
+        print(f"     kernel {result['kernel'] or '-'}, state {result['state'] or '-'}, "
+              f"failed units: {result['failed_units'] or '-'}")
+        if not result["ok"]:
+            print(f"     FAILED: {result['error']}")
+            print("     ---- serial log (tail) ----")
+            print(vm.log[-6000:].decode(errors="replace"))
+        sys.stdout.flush()
+    return result
+
+
+def write_results(results):
+    with open(os.path.join(LOG_DIR, "results.json"), "w") as f:
+        json.dump(results, f, indent=2)
+    lines = [
+        "| Case | Result | Time | Kernel | State | Failed units | Screenshots |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for r in results:
+        cells = [
+            f"`{r['name']}`",
+            "✅ pass" if r["ok"] else f"❌ {r['error']}",
+            f"{r['seconds']}s",
+            r["kernel"] or "-",
+            r["state"] or "-",
+            r["failed_units"].replace("|", "\\|") or "-",
+            ", ".join(r["screenshots"]) or "-",
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+    with open(os.path.join(LOG_DIR, "results.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def main():
@@ -179,14 +259,11 @@ def main():
     cases = [c for c in CASES if not selected or c[0] in selected]
     if not cases:
         sys.exit(f"no such test case; available: {', '.join(c[0] for c in CASES)}")
-    failures = []
-    for case in cases:
-        print(f"==> {case[0]}", flush=True)
-        start = time.monotonic()
-        ok = run_case(iso, *case)
-        print(f"    {'ok' if ok else 'FAIL'} ({time.monotonic() - start:.0f}s)", flush=True)
-        if not ok:
-            failures.append(case[0])
+    os.makedirs(LOG_DIR, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=JOBS) as pool:
+        results = list(pool.map(lambda case: run_case(iso, *case), cases))
+    write_results(results)
+    failures = [r["name"] for r in results if not r["ok"]]
     if failures:
         sys.exit(f"failed: {', '.join(failures)}")
 

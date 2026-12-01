@@ -24,6 +24,8 @@
   systems,
   buildDate,
   revision,
+  # flake 输入名 → { rev, date }，写进构建报告
+  inputRevisions,
 }:
 
 let
@@ -36,6 +38,12 @@ let
   isoName = "akaere-nixos-live-${release}-${buildDate}-x86_64.iso";
 
   toplevels = map (s: s.config.system.build.toplevel) (lib.attrValues systems);
+
+  closures = lib.mapAttrs (
+    _: s: closureInfo { rootPaths = [ s.config.system.build.toplevel ]; }
+  ) systems;
+
+  report = callPackage ./report.nix { inherit systems inputRevisions; };
 
   # GRUB 靠这个文件找到本 ISO 所在的设备；名字随系统内容变化，同时插着别的 Live U 盘也不会认错。
   markerFile = "/boot/grub/akaere-${
@@ -324,7 +332,8 @@ let
   squashfs = callPackage "${nixpkgs}/nixos/lib/make-squashfs.nix" {
     fileName = "nix-store";
     storeContents = toplevels;
-    comp = "zstd -Xcompression-level 19";
+    # 实测（4 线程）：level 19 比 12 只小约 4%，却慢约 10 倍（CI 上约 27 分钟），所以用 12。
+    comp = "zstd -Xcompression-level 12";
   };
 
   # ISO 内路径 = 源文件
@@ -336,6 +345,8 @@ let
     "boot/efi/shellx64.efi=${edk2-uefi-shell.efi}"
     "nix-store.squashfs=${squashfs}"
     "version.txt=${writeText "version.txt" "Akaere's NixOS Live CD ${release} ${buildDate} ${revision}\n"}"
+    "versions.md=${report.versions}"
+    "packages.md=${report.packages}"
   ]
   ++ lib.unique (
     lib.concatMap (
@@ -345,15 +356,15 @@ let
   # 每个系统的闭包清单（store-paths、registration、total-nar-size），
   # 复制到内存时只复制当前启动项的闭包（见 ../modules/copytoram.nix）。
   ++ lib.unique (
-    map (
-      toplevel: "boot/closures/${baseNameOf toplevel}=${closureInfo { rootPaths = [ toplevel ]; }}"
-    ) toplevels
+    lib.mapAttrsToList (
+      name: closure: "boot/closures/${baseNameOf (cfg name).system.build.toplevel}=${closure}"
+    ) closures
   );
 in
 runCommand isoName
   {
     nativeBuildInputs = [ xorriso ];
-    passthru = { inherit grubTree squashfs; };
+    passthru = { inherit grubTree squashfs report; };
   }
   ''
     cat > pathlist <<'EOF'
@@ -375,4 +386,30 @@ runCommand isoName
       -graft-points -path-list pathlist \
       --sort-weight 0 / --sort-weight 1 /boot \
       -output $out/iso/${isoName}
+
+    # 构建报告：版本、软件包，以及每个启动项的大小（复制到内存时要读入的量）。
+    mkdir -p $out/report
+    cp ${report.versions} $out/report/versions.md
+    cp ${report.packages} $out/report/packages.md
+    mib() { echo $(( ($1 + 1048575) / 1048576 )); }
+    {
+      echo "### Image"
+      echo
+      echo "| Item | Size |"
+      echo "| --- | --- |"
+      echo "| ISO | $(mib $(stat -c %s $out/iso/${isoName})) MiB |"
+      echo "| nix-store.squashfs (zstd) | $(mib $(stat -c %s ${squashfs})) MiB |"
+      echo
+      echo "### Boot entries"
+      echo
+      echo "Uncompressed closure size of each entry (what copy to RAM reads)."
+      echo
+      echo "| Entry | Closure | Store paths |"
+      echo "| --- | --- | --- |"
+      ${lib.concatStrings (
+        lib.mapAttrsToList (name: closure: ''
+          echo "| ${name} | $(mib $(cat ${closure}/total-nar-size)) MiB | $(wc -l < ${closure}/store-paths) |"
+        '') closures
+      )}
+    } > $out/report/image.md
   ''

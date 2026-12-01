@@ -4,7 +4,7 @@
 
 ## 下载
 
-打开仓库的 [Actions](../../actions/workflows/build.yml) 页面，选择一次成功的运行，在 Artifacts 中下载 `akaere-nixos-live-…`（内含 ISO 与 `SHA256SUMS`，保留 14 天）。
+打开仓库的 [Actions](../../actions/workflows/build.yml) 页面，选择一次成功的运行，在 Artifacts 中下载 `akaere-nixos-live-…`（内含 ISO、`SHA256SUMS` 与 `report/`，保留 14 天）。运行摘要页有构建报告：ISO 校验和、各步骤耗时、启动测试结果、各启动项大小、关键组件与全部软件包的版本。ISO 根目录的 `versions.md`、`packages.md` 也是这份版本清单。
 
 写入 U 盘：
 
@@ -58,7 +58,7 @@ GPU 启动项：
 - SSH 已开启：`ssh live@<IP>`（密码 `live`）。root 需先 `sudo passwd root` 才能通过 SSH 登录。
 - 网络由 NetworkManager 管理，无线网络用 `nmtui` 连接。
 - 开机时由 [bootvine](https://codeberg.org/wvhulle/bootvine) 在控制台上实时显示 systemd 任务的依赖树（initrd 与系统启动阶段）。
-- 登录后显示横幅：启动项、系统、CPU、内存、IP。
+- 登录后显示横幅：启动项、系统与启动方式、主机厂商/型号/序列号、主板、固件（UEFI/BIOS 与版本）、CPU（插槽 × 型号、核心/线程）、内存（总量与内存条插槽）、显卡、磁盘、网卡（状态、速率、MAC、IP）、BMC 地址（有 IPMI 时）。
 - Shell：fish + starship（Catppuccin Macchiato）+ fzf.fish + grc，tmux 前缀键为 `Ctrl+A`。登录 shell 仍是 bash，交互时自动切换到 fish。
 - 时区 Asia/Shanghai，语言 en_US.UTF-8，区域格式 zh_CN.UTF-8。
 - 日志只存内存；挂起键、休眠键和合盖不做任何动作；zram 交换（zstd）。
@@ -106,7 +106,15 @@ nix run .#boot-test -- result/iso/*.iso                      # 全部用例
 nix run .#boot-test -- result/iso/*.iso uefi-xfce bios-usb-console   # 指定用例
 ```
 
-CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 Artifacts 中）。
+每个用例会截取显示器画面：GRUB 菜单（`grub.png`）、开机过程（`boot.png`，bootvine 依赖树）与开机完成后的 tty1 或 XFCE 桌面（`desktop.png`），失败时另存 `failure.png`。截图、完整串口日志在 `boot-test-logs/<用例>/` 下，汇总在 `results.json`、`results.md`。用例默认 2 个并行（`BOOT_TEST_JOBS`）。
+
+CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 Artifacts 中），测试日志与截图上传为 `boot-test-logs`。
+
+## CI 构建速度
+
+- cache.nixos.org 上没有、每次都要编译的软件包（xmtr、bootvine、NVIDIA 驱动、自打包软件等，列表见 `ci/nix-cache.sh`）连同闭包保存为签名的本地二进制缓存，由 GitHub Actions 缓存保留，下次构建直接下载；只在 `main` 上更新。
+- squashfs 用 zstd 12 级：实测比 19 级只大约 4%，压缩快约 10 倍。
+- 启动测试并行运行；磁盘空间足够时跳过清理 runner 预装软件。
 
 ## 结构
 
@@ -128,6 +136,9 @@ CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 
 | `pkgs/` | nixpkgs 中没有的软件包：mbw、Intel MLC、NVIDIA MFT（含内核模块）、Clonezilla（含 DRBL 与新版 partclone） |
 | `iso/` | ISO 打包：zstd 压缩的 squashfs Nix store、GRUB（BIOS + UEFI）、启动菜单与主题 |
 | `tests/boot-test.py` | QEMU 启动测试（`nix run .#boot-test`） |
-| `.github/workflows/build.yml` | CI：推送到 `main` 或手动触发时构建 ISO、上传为 Artifact，并运行启动测试 |
+| `.github/workflows/build.yml` | CI：推送到 `main` 或手动触发时构建 ISO、上传为 Artifact、运行启动测试，并在运行摘要里生成构建报告 |
+| `ci/nix-cache.sh` | CI 的本地构建缓存 |
+| `ci/report.sh` | 构建报告（运行摘要） |
+| `iso/report.nix` | 关键组件与软件包版本清单 |
 
 所有启动项共用同一个 squashfs，相同的 store 路径只存一份。

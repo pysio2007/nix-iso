@@ -84,6 +84,14 @@
           inherit nixpkgs systems;
           buildDate = lib.substring 0 8 (self.lastModifiedDate or "19700101");
           revision = self.shortRev or self.dirtyShortRev or "dirty";
+          inputRevisions = lib.mapAttrs (_: input: {
+            rev = input.shortRev or "-";
+            date =
+              let
+                d = input.lastModifiedDate or "";
+              in
+              if d == "" then "-" else "${lib.substring 0 4 d}-${lib.substring 4 2 d}-${lib.substring 6 2 d}";
+          }) (removeAttrs inputs [ "self" ]);
         };
         default = iso;
 
