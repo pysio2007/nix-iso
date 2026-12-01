@@ -17,6 +17,7 @@
   dejavu_fonts,
   memtest86plus,
   edk2-uefi-shell,
+  closureInfo,
 
   nixpkgs,
   # 启动项名称（<kernel>-<gpu>-<desktop>）→ nixosSystem
@@ -340,6 +341,13 @@ let
     lib.concatMap (
       name: map (path: "${lib.removePrefix "/" (onIso path)}=${path}") (lib.attrValues (bootFiles name))
     ) (lib.attrNames systems)
+  )
+  # 每个系统的闭包清单（store-paths、registration、total-nar-size），
+  # 复制到内存时只复制当前启动项的闭包（见 ../modules/copytoram.nix）。
+  ++ lib.unique (
+    map (
+      toplevel: "boot/closures/${baseNameOf toplevel}=${closureInfo { rootPaths = [ toplevel ]; }}"
+    ) toplevels
   );
 in
 runCommand isoName

@@ -40,7 +40,7 @@ Shut down
 | 内核 | 最新稳定内核（默认） / LTS | `linuxPackages_latest` / `linuxPackages`；ZFS 只在 LTS 启动项中提供 |
 | 桌面 | Console / XFCE | XFCE 由 LightDM 自动登录，附带 Firefox、GParted |
 | GPU | 通用 / AMD / NVIDIA / Intel | 见下文 |
-| 复制到内存 | 否 / 是 | `copytoram`：开机时把系统（ISO 中的 `nix-store.squashfs`，约等于 ISO 体积）读进内存，之后即可拔掉 U 盘；内存需明显大于 ISO 体积 |
+| 复制到内存 | 否 / 是 | `copytoram`：开机时只把所选启动项用到的系统文件读进内存（zstd 压缩的 zram 盘，约占解压后大小的一半，例如 Console 启动项约 2.5 GB），之后即可拔掉 U 盘 |
 
 GPU 启动项：
 
@@ -99,7 +99,7 @@ nix build .#nixosConfigurations.latest-generic-console.config.system.build.tople
 
 ## 测试
 
-`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 `/iso` 在 tmpfs 上。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、三家 GPU、LTS 内核与复制到内存。
+`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 Nix store 位于 zram 上、启动介质已释放。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、三家 GPU、LTS 内核与复制到内存。
 
 ```sh
 nix run .#boot-test -- result/iso/*.iso                      # 全部用例
@@ -123,6 +123,7 @@ CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 
 | `modules/shell/` | fish、starship、tmux（Home Manager，`live` 与 `root` 共用） |
 | `modules/banner.nix` | 登录横幅 |
 | `modules/locale.nix` | 时区与语言 |
+| `modules/copytoram.nix` | 复制到内存：只复制所选启动项的闭包 |
 | `modules/xmtr.nix` | xmtr（免 sudo 的 raw socket 权限） |
 | `pkgs/` | nixpkgs 中没有的软件包：mbw、Intel MLC、NVIDIA MFT（含内核模块）、Clonezilla（含 DRBL 与新版 partclone） |
 | `iso/` | ISO 打包：zstd 压缩的 squashfs Nix store、GRUB（BIOS + UEFI）、启动菜单与主题 |

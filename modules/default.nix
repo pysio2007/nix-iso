@@ -5,6 +5,7 @@
   imports = [
     ./live.nix
     ./locale.nix
+    ./copytoram.nix
     ./packages.nix
     ./extra-packages.nix
     ./tty.nix

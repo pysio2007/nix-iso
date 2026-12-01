@@ -103,12 +103,8 @@ class VM:
 
 def run_case(iso, name, firmware, media, path, allow_degraded):
     copytoram = name.endswith("copytoram")
-    memory = 4096
-    if copytoram:
-        memory += os.path.getsize(iso) // 2**20 + 2048
-        if memory > 14 * 1024:
-            print(f"SKIP {name}: ISO too large to copy into RAM on this machine")
-            return True
+    # 复制到内存只复制该启动项的闭包（压缩存放在 zram 里），不随 ISO 大小增长。
+    memory = 8192 if copytoram else 4096
 
     os.makedirs(LOG_DIR, exist_ok=True)
     vm = VM(iso, firmware, media, memory, os.path.join(LOG_DIR, f"{name}.log"))
@@ -160,9 +156,13 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
             if dm != "active":
                 raise Failure(f"display-manager is {dm!r}")
         if copytoram:
-            fstype = vm.run("findmnt -no FSTYPE /iso", "ISOFS")
-            if fstype != "tmpfs":
-                raise Failure(f"/iso is {fstype!r}, expected tmpfs")
+            # /nix/.ro-store 应是 zram 上的 ext4（而不是 ISO 里的 squashfs），启动介质已释放。
+            store = vm.run("findmnt -no SOURCE,FSTYPE /nix/.ro-store", "STORE")
+            if not re.fullmatch(r"/dev/zram\d+\s+ext4", store):
+                raise Failure(f"/nix/.ro-store is {store!r}, expected ext4 on zram")
+            iso_fs = vm.run("findmnt -no FSTYPE /iso", "ISOFS")
+            if iso_fs != "tmpfs":
+                raise Failure(f"/iso is {iso_fs!r}, expected the empty tmpfs")
         return True
     except Failure as e:
         print(f"     FAILED: {e}")

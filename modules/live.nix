@@ -90,19 +90,6 @@
   services.qemuGuest.enable = true;
   virtualisation.vmware.guest.enable = true;
 
-  # 复制到内存：开机后只用得到 nix-store.squashfs，只复制它（/boot 里十几个内核与 initrd 不占内存）。
-  # nixpkgs 自带的脚本复制整个 ISO，tmpfs 大小又正好等于设备大小，会因页面对齐的开销写满。
-  boot.initrd.systemd.services.copytoram.script = lib.mkForce ''
-    mkdir -p /tmp-iso
-    mount --bind --make-private /sysroot/iso /tmp-iso
-    umount /sysroot/iso
-    size=$(stat -c %s /tmp-iso/nix-store.squashfs)
-    mount -t tmpfs -o size=$((size + 16 * 1024 * 1024)) tmpfs /sysroot/iso
-    cp /tmp-iso/nix-store.squashfs /sysroot/iso/
-    umount /tmp-iso
-    rm -r /tmp-iso
-  '';
-
   services.fwupd.enable = true;
 
   nix.settings.experimental-features = [
