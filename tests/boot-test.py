@@ -25,7 +25,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 OVMF = os.environ["OVMF"]
-DOWN = b"\x1b[B"
+# GRUB 的菜单与编辑器都支持 Emacs 风格的 Ctrl-N / Ctrl-P（下 / 上）。不用方向键：方向键是
+# 3 字节的转义序列（ESC [ B），虚拟机负载高时 GRUB 可能把 ESC 单独读成"返回"、丢掉后面两个字节，
+# 光标就会停在错误的位置（CI 上两个用例因此进错了启动项）。
+NEXT = b"\x0e"
+PREV = b"\x10"
 LOG_DIR = os.environ.get("BOOT_TEST_LOGS", "boot-test-logs")
 JOBS = int(os.environ.get("BOOT_TEST_JOBS", "2"))
 
@@ -173,22 +177,18 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
     start = time.monotonic()
     vm = VM(iso, firmware, media, memory, case_dir)
     try:
-        # GRUB 菜单出现后，按路径逐层选中；先按一次方向键停住倒计时。
+        # GRUB 菜单出现后先按一次下、上：停住倒计时，光标仍在第一项（默认项），再截图。
         vm.expect(rb"Console \(copy to RAM\)", 120)
         time.sleep(1)
-        # 下、上各按一次：停住倒计时，光标回到第一项，再截图。
-        vm.send(DOWN)
+        vm.send(NEXT)
         time.sleep(0.3)
-        vm.send(b"\x1b[A")
+        vm.send(PREV)
         time.sleep(0.5)
         vm.screenshot("grub")
+        # 按路径逐层选中；进入子菜单后光标总在第一项。
         for depth, index in enumerate(path):
-            vm.send(DOWN)
-            time.sleep(0.3)
-            vm.send(b"\x1b[A")
-            time.sleep(0.3)
             for _ in range(index):
-                vm.send(DOWN)
+                vm.send(NEXT)
                 time.sleep(0.3)
             if depth < len(path) - 1:
                 vm.send(b"\r")
@@ -199,7 +199,7 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
         title = vm.expect(rb"setparams '([^']*)'", 30).group(1).decode(errors="replace")
         check_title(name, title)
         time.sleep(1.5)
-        vm.send(DOWN + DOWN)
+        vm.send(NEXT + NEXT)
         time.sleep(0.5)
         vm.send(b"\x05 console=tty0 console=ttyS0,115200n8")
         time.sleep(0.5)
