@@ -1,6 +1,7 @@
 # Live 环境基础：从 ISO 启动（iso-image.nix 提供挂载 / copytoram / Nix 数据库注册）、
 # 账户、自动登录、网络与常驻服务。
 {
+  inputs,
   lib,
   modulesPath,
   ...
@@ -12,7 +13,11 @@
     "${modulesPath}/installer/cd-dvd/iso-image.nix"
     "${modulesPath}/profiles/base.nix"
     "${modulesPath}/installer/scan/not-detected.nix"
+    inputs.bootvine.nixosModules.default
   ];
+
+  # 开机时在控制台上显示 systemd 任务的依赖树（initrd 与 stage 2）；需要 systemd initrd（26.05 默认）。
+  services.bootvine.enable = true;
 
   # ISO 卷标：initrd 按它找启动介质，../iso 也从这里读取，所有启动项必须一致。
   isoImage.volumeID = "AKAERE_NIXOS_LIVE";

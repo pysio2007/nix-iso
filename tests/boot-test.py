@@ -148,6 +148,13 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
         if state != "running" and not (allow_degraded and state == "degraded"):
             raise Failure(f"system state is {state!r}")
 
+        # bootvine 在开机时运行（sysinit.target 拉起），开机完成后退出；检查它启动过且正常结束。
+        bootvine = vm.run("systemctl show -P Result,ExecMainStartTimestampMonotonic bootvine.service", "BOOTVINE")
+        # systemctl show 按自身顺序逐行输出属性值，这里不依赖顺序。
+        values = bootvine.split()
+        if "success" not in values or not any(v.isdigit() and v != "0" for v in values):
+            raise Failure(f"bootvine did not run: {bootvine!r}")
+
         if "xfce" in name:
             dm = vm.run("systemctl is-active display-manager", "DM")
             if dm != "active":

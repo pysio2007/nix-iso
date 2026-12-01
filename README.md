@@ -46,7 +46,7 @@ GPU 启动项：
 
 - **通用**：内核自带驱动（amdgpu、i915/xe、nouveau）与 Mesa，适合任何机器。
 - **AMD**：ROCm（HIP 运行时、OpenCL）、`rocminfo`、`rocm-smi`、`amdgpu_top`。
-- **NVIDIA**：官方驱动（开源内核模块，需 Turing / RTX 20 及更新的 GPU；更老的卡用通用启动项）、CUDA 工具包、`nvidia-smi`、`gpu-burn`。
+- **NVIDIA**：官方驱动（开源内核模块，需 Turing / RTX 20 及更新的 GPU；更老的卡用通用启动项）、CUDA 工具包、`nvidia-smi`、`gpu-burn`。NVIDIA 驱动无法使用时，XFCE 自动退回 modesetting / fbdev 显示。
 - **Intel**：Level Zero / OpenCL 计算运行时、VA-API 媒体驱动、`intel_gpu_top`。
 
 三家 GPU 启动项都带有 `nvtop`、`clinfo`、`clpeak`、`vulkaninfo`、`glxinfo`、`memtest_vulkan`、`vainfo`、`vdpauinfo`、`xmrig`。
@@ -57,6 +57,7 @@ GPU 启动项：
 - 所有 tty 与串口控制台自动登录 `live`。
 - SSH 已开启：`ssh live@<IP>`（密码 `live`）。root 需先 `sudo passwd root` 才能通过 SSH 登录。
 - 网络由 NetworkManager 管理，无线网络用 `nmtui` 连接。
+- 开机时由 [bootvine](https://codeberg.org/wvhulle/bootvine) 在控制台上实时显示 systemd 任务的依赖树（initrd 与系统启动阶段）。
 - 登录后显示横幅：启动项、系统、CPU、内存、IP。
 - Shell：fish + starship（Catppuccin Macchiato）+ fzf.fish + grc，tmux 前缀键为 `Ctrl+A`。登录 shell 仍是 bash，交互时自动切换到 fish。
 - 时区 Asia/Shanghai，语言 en_US.UTF-8，区域格式 zh_CN.UTF-8。
@@ -98,7 +99,7 @@ nix build .#nixosConfigurations.latest-generic-console.config.system.build.tople
 
 ## 测试
 
-`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 `/iso` 在 tmpfs 上。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、三家 GPU、LTS 内核与复制到内存。
+`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 `/iso` 在 tmpfs 上。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、三家 GPU、LTS 内核与复制到内存。
 
 ```sh
 nix run .#boot-test -- result/iso/*.iso                      # 全部用例
@@ -112,7 +113,7 @@ CI 在上传 ISO 之后运行这些测试（测试失败时 ISO 仍会保留在 
 | 路径 | 作用 |
 | --- | --- |
 | `flake.nix` | 输入、启动项矩阵（内核 × GPU × 桌面，共 16 个系统）、`packages.x86_64-linux.iso` |
-| `modules/live.nix` | Live 环境：账户、自动登录、SSH、网络、日志、zram、虚拟机服务 |
+| `modules/live.nix` | Live 环境：账户、自动登录、SSH、网络、日志、zram、虚拟机服务、bootvine |
 | `modules/packages.nix` | 所有启动项共有的软件包 |
 | `modules/kernel.nix` | 最新 / LTS 内核 |
 | `modules/xfce.nix` | XFCE 桌面 |

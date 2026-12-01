@@ -21,6 +21,12 @@
       url = "github:Alice39s/xmtr";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # bootvine：开机时在控制台上实时显示 systemd 任务的依赖树
+    bootvine = {
+      url = "git+https://codeberg.org/wvhulle/bootvine";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
