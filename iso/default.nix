@@ -22,6 +22,8 @@
   nixpkgs,
   # 启动项名称（<kernel>-<gpu>-<desktop>）→ nixosSystem
   systems,
+  # lilithya-netboot 的 { kernel, initrd }（x86_64）
+  netboot,
   buildDate,
   revision,
   # flake 输入名 → { rev, date }，写进构建报告
@@ -196,6 +198,41 @@ let
     }
   ];
 
+  # lilithya-netboot：内核与 initrd 随 ISO 附带（离线可用，BIOS 与 UEFI 均可），
+  # 参数与它自己的 ISO 一致（见 net-boot 的 nix/iso.nix）。
+  # 它的精简内核只有 VGA 文本控制台与 EFI 帧缓冲：BIOS 下不能沿用 GRUB 的图形模式（gfxpayload=keep），
+  # 因此切回文本模式（gfxpayload 在真正启动时才读取，放在最后一行，编辑器里第一条命令仍是 linux）。
+  netbootEntries =
+    lib.concatMapStrings
+      (
+        { title, args }:
+        ''
+          menuentry "${title}" --class netboot {
+            linux /boot/netboot/vmlinuz quiet ${args}
+            initrd /boot/netboot/initrd
+            if [ "$grub_platform" = "pc" ]; then set gfxpayload=text; fi
+          }
+        ''
+      )
+      [
+        {
+          title = "lilithya-netboot";
+          args = "";
+        }
+        {
+          title = "lilithya-netboot · serial console (ttyS0, 115200)";
+          args = "console=ttyS0,115200";
+        }
+        {
+          title = "lilithya-netboot · serial console (ttyS1, 115200, IPMI SOL)";
+          args = "console=ttyS1,115200";
+        }
+        {
+          title = "lilithya-netboot · ASCII-only display";
+          args = "lnb.ascii=1";
+        }
+      ];
+
   grubCfg = writeText "grub.cfg" ''
     set default=default
     set timeout=10
@@ -244,6 +281,7 @@ let
       kernel = "lts";
       prefix = "LTS · ";
     })}
+    ${submenu "Network install (lilithya-netboot)  >" netbootEntries}
     ${submenu "Troubleshooting  >" troubleshootingEntries}
 
     menuentry "Memtest86+ (RAM test)" --class memtest {
@@ -353,6 +391,8 @@ let
     "EFI=${grubTree}/EFI"
     "boot/memtest.bin=${memtest86plus.efi}"
     "boot/efi/shellx64.efi=${edk2-uefi-shell.efi}"
+    "boot/netboot/vmlinuz=${netboot.kernel}"
+    "boot/netboot/initrd=${netboot.initrd}"
     "nix-store.squashfs=${squashfs}"
     "version.txt=${writeText "version.txt" "Akaere's NixOS Live CD ${release} ${buildDate} ${revision}\n"}"
     "versions.md=${report.versions}"

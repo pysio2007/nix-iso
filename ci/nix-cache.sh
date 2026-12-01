@@ -12,7 +12,7 @@ set -euo pipefail
 dir=${NIX_LOCAL_CACHE:?NIX_LOCAL_CACHE is not set}
 keyName=akaere-live-ci-1
 # 要缓存的软件包（store 路径名中的软件名）
-packages='xmtr|bootvine|whiskers|catppuccin-palette|gpu-burn|nvidia-x11|nvidia-mft|nvidia-mft-kernel|partclone|clonezilla|mbw|intel-mlc'
+packages='xmtr|bootvine|whiskers|catppuccin-palette|gpu-burn|nvidia-x11|nvidia-mft|nvidia-mft-kernel|partclone|clonezilla|mbw|intel-mlc|lilithya-kernel-x86_64|lilithya-initrd-x86_64'
 
 case ${1:-} in
   options)
@@ -39,7 +39,7 @@ case ${1:-} in
         | select(.path | endswith(".drv") | not)
         | select(.ca == null)
         | select((.signatures // []) | any(startswith("cache.nixos.org-")) | not)
-        | select(.path | test("^/nix/store/[a-z0-9]{32}-(\($packages))-[0-9]"))
+        | select(.path | test("^/nix/store/[a-z0-9]{32}-(\($packages))(-[0-9]|$)"))
         | .path' > "$new/paths"
 
     xargs -r -a "$new/paths" nix copy \

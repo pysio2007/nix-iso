@@ -117,7 +117,41 @@
         "type": "github"
       }
     },
+    "net-boot": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1796122324,
+        "narHash": "sha256-Df5XoeJ7ttWAsTQ6MVH3YHc62jktkjf8Q7bBLATBPfk=",
+        "ref": "refs/heads/main",
+        "rev": "6a6af834151b9c0632d7c2cf6a616fddd0213a3b",
+        "revCount": 1,
+        "type": "git",
+        "url": "https://git.pysio.online/pysio/net-boot"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.pysio.online/pysio/net-boot"
+      }
+    },
     "nixpkgs": {
+      "locked": {
+        "lastModified": 1796009367,
+        "narHash": "sha256-gxzydX7Fzv05DYABur5VB/qZtNrj6lEris2qdD2IuaE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "8ffbc60b79e394393670d18a3c9a6b3d72aac6eb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
       "locked": {
         "lastModified": 1795963614,
         "narHash": "sha256-n1a5xx+EsopmJXtW7iCKm/ZdWxndx4FJT8ZFpGbvkXo=",
@@ -138,7 +172,8 @@
         "bootvine": "bootvine",
         "catppuccin": "catppuccin",
         "home-manager": "home-manager",
-        "nixpkgs": "nixpkgs",
+        "net-boot": "net-boot",
+        "nixpkgs": "nixpkgs_2",
         "xmtr": "xmtr"
       }
     },

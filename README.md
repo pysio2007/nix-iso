@@ -26,6 +26,7 @@ GPU: AMD (ROCm)  >         Console / XFCE，各含 copy to RAM
 GPU: NVIDIA (CUDA)  >
 GPU: Intel (oneAPI)  >
 Linux 6.x LTS kernel  >    与上面相同的整套启动项，换成 LTS 内核
+Network install  >         lilithya-netboot：在线安装其它发行版（见下文）
 Troubleshooting  >         nomodeset、串口控制台（ttyS0, 115200）、详细启动日志
 Memtest86+ (RAM test)
 UEFI Shell                 （仅 UEFI）
@@ -51,6 +52,10 @@ GPU 启动项：
 - **Intel**：Level Zero / OpenCL 计算运行时、VA-API 媒体驱动、`intel_gpu_top`。
 
 三家 GPU 启动项都带有 `nvtop`、`clinfo`、`clpeak`、`vulkaninfo`、`glxinfo`、`memtest_vulkan`、`vainfo`、`vdpauinfo`、`xmrig`。
+
+### 网络安装（lilithya-netboot）
+
+`Network install` 子菜单启动 [lilithya-netboot](https://git.pysio.online/pysio/net-boot)：一个约 7 MB 的网络安装启动器（内核与 initrd 随 ISO 附带，BIOS 与 UEFI 均可）。在它的界面里配置网络（DHCP / 静态 IPv4 / IPv6 / VLAN / 代理）、选择地区与发行版（Debian、Ubuntu、Fedora、Rocky、AlmaLinux、CentOS Stream、openSUSE、Arch、Alpine），安装程序从该地区的镜像下载并用 kexec 启动。子菜单里另有串口控制台（ttyS0、ttyS1 / IPMI SOL）与纯 ASCII 显示的启动项。它的版本由 `flake.lock` 中的 `net-boot` 输入决定，`nix flake update net-boot` 即可更新。
 
 ### 最小镜像
 
@@ -114,7 +119,7 @@ nix build .#nixosConfigurations.latest-generic-console.config.system.build.tople
 
 ## 测试
 
-`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 Nix store 位于 zram 上、启动介质已释放，最小镜像用 256 MB 内存启动；每个用例都记录开机后占用的内存。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、最小镜像、三家 GPU、LTS 内核与复制到内存。
+`tests/boot-test.py` 在 QEMU（KVM）里启动 ISO：经串口操作 GRUB 菜单选中启动项，追加 `console=ttyS0` 后启动，等串口自动登录 `live`，再检查 `systemctl is-system-running` 为 `running`、bootvine 在开机时运行并正常结束（GPU 启动项在没有对应显卡的虚拟机里允许 `degraded`），XFCE 启动项检查 `display-manager` 已运行，复制到内存的启动项检查 Nix store 位于 zram 上、启动介质已释放，最小镜像用 256 MB 内存启动，lilithya-netboot 检查它的界面出现并开始配置网卡；每个用例都记录开机后占用的内存。用例覆盖 BIOS / UEFI、光盘 / U 盘、Console / XFCE、最小镜像、网络安装、三家 GPU、LTS 内核与复制到内存。
 
 ```sh
 nix run .#boot-test -- result/iso/*.iso                      # 全部用例

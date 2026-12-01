@@ -27,6 +27,10 @@
       url = "git+https://codeberg.org/wvhulle/bootvine";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # lilithya-netboot：约 7 MB 的网络安装启动器（GRUB 的 Network install 子菜单）。
+    # 保持它自己的 nixpkgs：它的精简内核配置按那一版内核校验。
+    net-boot.url = "git+https://git.pysio.online/pysio/net-boot";
   };
 
   outputs =
@@ -92,6 +96,10 @@
       packages.${system} = rec {
         iso = pkgs.callPackage ./iso {
           inherit nixpkgs systems;
+          netboot = {
+            kernel = "${inputs.net-boot.packages.${system}.x86_64-kernel}/vmlinuz";
+            initrd = "${inputs.net-boot.packages.${system}.x86_64-initrd}/initrd";
+          };
           buildDate = lib.substring 0 8 (self.lastModifiedDate or "19700101");
           revision = self.shortRev or self.dirtyShortRev or "dirty";
           inputRevisions = lib.mapAttrs (_: input: {

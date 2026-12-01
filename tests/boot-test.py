@@ -30,11 +30,13 @@ OVMF = os.environ["OVMF"]
 # 光标就会停在错误的位置（CI 上两个用例因此进错了启动项）。
 NEXT = b"\x0e"
 PREV = b"\x10"
+# 终端控制序列（CSI 与 OSC）
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 LOG_DIR = os.environ.get("BOOT_TEST_LOGS", "boot-test-logs")
 JOBS = int(os.environ.get("BOOT_TEST_JOBS", "2"))
 
 # 菜单位置（见 iso/default.nix）：顶层 0 Console、1 Console (copy to RAM)、2 XFCE、
-# 3 XFCE (copy to RAM)、4 Minimal、5 AMD >、6 NVIDIA >、7 Intel >、8 LTS >；
+# 3 XFCE (copy to RAM)、4 Minimal、5 AMD >、6 NVIDIA >、7 Intel >、8 LTS >、9 Network install >；
 # GPU 与 LTS 子菜单内同样从 Console、Console (copy to RAM)、XFCE … 开始（没有 Minimal）。
 CASES = [
     # 名称, 固件, 介质, 菜单路径, 允许 degraded（GPU 启动项在没有该 GPU 的虚拟机里可能有服务失败）
@@ -51,6 +53,9 @@ CASES = [
     # 最小镜像在宣称的最低内存下运行
     ("bios-cdrom-minimal", "bios", "cdrom", [4], False),
     ("uefi-usb-minimal", "uefi", "usb", [4], False),
+    # lilithya-netboot：启动后它的 TUI 应出现在串口上并开始配置网络
+    ("bios-cdrom-netboot", "bios", "cdrom", [9, 0], False),
+    ("uefi-usb-netboot", "uefi", "usb", [9, 0], False),
 ]
 # 最小镜像在 GRUB 菜单里写明的最低内存（MiB），测试就用这么多内存启动。
 MINIMAL_MEMORY = 256
@@ -91,14 +96,19 @@ class VM:
         self.proc.stdin.write(data)
         self.proc.stdin.flush()
 
-    def expect(self, pattern, timeout):
-        """读取串口直到匹配 pattern（bytes 正则），返回匹配对象；匹配前的内容被丢弃。"""
+    def expect(self, pattern, timeout, screen=False):
+        """读取串口直到匹配 pattern（bytes 正则），返回匹配对象；匹配前的内容被丢弃。
+
+        screen=True 时去掉终端控制序列再匹配：全屏界面逐格定位光标输出，
+        屏幕上连续的文字在串口数据里会被转义序列隔开。"""
         regex = re.compile(pattern)
         deadline = time.monotonic() + timeout
         while True:
-            m = regex.search(self.buf)
+            text = ANSI.sub(b"", self.buf) if screen else self.buf
+            m = regex.search(text)
             if m:
-                self.buf = self.buf[m.end():]
+                # screen 模式下位置对不上原始数据，整段丢弃
+                self.buf = b"" if screen else self.buf[m.end():]
                 return m
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -158,6 +168,65 @@ def check_title(name, title):
     wrong = [word for word, want in expected.items() if (word in title) != want]
     if wrong:
         raise Failure(f"menu path opened {title!r}, which does not match the case ({', '.join(wrong)})")
+    if ("netboot" in parts) != title.startswith("lilithya-netboot"):
+        raise Failure(f"menu path opened {title!r}, which does not match the case (lilithya-netboot)")
+
+
+def check_netboot(vm):
+    """lilithya-netboot 不是 NixOS（没有 systemd 与自动登录）：它的 TUI 出现并开始配置网卡即可。"""
+    # GRUB 菜单里也有 "lilithya-netboot" 字样，所以以 TUI 自己的标题与网络初始化的提示为准。
+    vm.expect(rb"Network Installer", 120, screen=True)
+    vm.expect(rb"Bringing up network interfaces|Configuring eth\d|Waiting for link", 120, screen=True)
+    time.sleep(5)
+    vm.screenshot("desktop")
+
+
+def check_nixos(vm, name, result, allow_degraded, copytoram):
+    # 开机过程中 bootvine 在显示器上画依赖树；它接管控制台后 systemd 不再往串口打印状态，
+    # 所以以最早出现的 "Reached target" 为准，稍等片刻再截图。
+    vm.expect(rb"Reached target", 600)
+    time.sleep(2)
+    vm.screenshot("boot")
+
+    vm.expect(rb"login: live \(automatic login\)", 600)
+    time.sleep(10)  # 等完整版的 bash 切换到 fish、starship 初始化
+    vm.send(b"\r")
+
+    state = vm.run("systemctl is-system-running --wait", "STATE", timeout=300)
+    result["state"] = state
+    result["failed_units"] = vm.run("systemctl --failed --plain --no-legend", "FAILED")
+    result["kernel"] = vm.run("uname -r", "KERNEL")
+    # 开机完成后实际占用的内存（MemTotal − MemAvailable）
+    result["ram_used_mib"] = int(vm.run(
+        "awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print int((t - a) / 1024) }' /proc/meminfo",
+        "RAM",
+    ))
+    # tty1 上的横幅与提示符，或 XFCE 桌面
+    time.sleep(5)
+    vm.screenshot("desktop")
+    if state != "running" and not (allow_degraded and state == "degraded"):
+        raise Failure(f"system state is {state!r}")
+
+    if "minimal" not in name:
+        # bootvine 在开机时运行（sysinit.target 拉起），开机完成后退出；检查它启动过且正常结束。
+        bootvine = vm.run("systemctl show -P Result,ExecMainStartTimestampMonotonic bootvine.service", "BOOTVINE")
+        # systemctl show 按自身顺序逐行输出属性值，这里不依赖顺序。
+        values = bootvine.split()
+        if "success" not in values or not any(v.isdigit() and v != "0" for v in values):
+            raise Failure(f"bootvine did not run: {bootvine!r}")
+
+    if "xfce" in name:
+        dm = vm.run("systemctl is-active display-manager", "DM")
+        if dm != "active":
+            raise Failure(f"display-manager is {dm!r}")
+    if copytoram:
+        # /nix/.ro-store 应是 zram 上的 ext4（而不是 ISO 里的 squashfs），启动介质已释放。
+        store = vm.run("findmnt -no SOURCE,FSTYPE /nix/.ro-store", "STORE")
+        if not re.fullmatch(r"/dev/zram\d+\s+ext4", store):
+            raise Failure(f"/nix/.ro-store is {store!r}, expected ext4 on zram")
+        iso_fs = vm.run("findmnt -no FSTYPE /iso", "ISOFS")
+        if iso_fs != "tmpfs":
+            raise Failure(f"/iso is {iso_fs!r}, expected the empty tmpfs")
 
 
 def run_case(iso, name, firmware, media, path, allow_degraded):
@@ -205,51 +274,10 @@ def run_case(iso, name, firmware, media, path, allow_degraded):
         time.sleep(0.5)
         vm.send(b"\x18")
 
-        # 开机过程中 bootvine 在显示器上画依赖树；它接管控制台后 systemd 不再往串口打印状态，
-        # 所以以最早出现的 "Reached target" 为准，稍等片刻再截图。
-        vm.expect(rb"Reached target", 600)
-        time.sleep(2)
-        vm.screenshot("boot")
-
-        vm.expect(rb"login: live \(automatic login\)", 600)
-        time.sleep(10)  # 等完整版的 bash 切换到 fish、starship 初始化
-        vm.send(b"\r")
-
-        state = vm.run("systemctl is-system-running --wait", "STATE", timeout=300)
-        result["state"] = state
-        result["failed_units"] = vm.run("systemctl --failed --plain --no-legend", "FAILED")
-        result["kernel"] = vm.run("uname -r", "KERNEL")
-        # 开机完成后实际占用的内存（MemTotal − MemAvailable）
-        result["ram_used_mib"] = int(vm.run(
-            "awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print int((t - a) / 1024) }' /proc/meminfo",
-            "RAM",
-        ))
-        # tty1 上的横幅与提示符，或 XFCE 桌面
-        time.sleep(5)
-        vm.screenshot("desktop")
-        if state != "running" and not (allow_degraded and state == "degraded"):
-            raise Failure(f"system state is {state!r}")
-
-        if "minimal" not in name:
-            # bootvine 在开机时运行（sysinit.target 拉起），开机完成后退出；检查它启动过且正常结束。
-            bootvine = vm.run("systemctl show -P Result,ExecMainStartTimestampMonotonic bootvine.service", "BOOTVINE")
-            # systemctl show 按自身顺序逐行输出属性值，这里不依赖顺序。
-            values = bootvine.split()
-            if "success" not in values or not any(v.isdigit() and v != "0" for v in values):
-                raise Failure(f"bootvine did not run: {bootvine!r}")
-
-        if "xfce" in name:
-            dm = vm.run("systemctl is-active display-manager", "DM")
-            if dm != "active":
-                raise Failure(f"display-manager is {dm!r}")
-        if copytoram:
-            # /nix/.ro-store 应是 zram 上的 ext4（而不是 ISO 里的 squashfs），启动介质已释放。
-            store = vm.run("findmnt -no SOURCE,FSTYPE /nix/.ro-store", "STORE")
-            if not re.fullmatch(r"/dev/zram\d+\s+ext4", store):
-                raise Failure(f"/nix/.ro-store is {store!r}, expected ext4 on zram")
-            iso_fs = vm.run("findmnt -no FSTYPE /iso", "ISOFS")
-            if iso_fs != "tmpfs":
-                raise Failure(f"/iso is {iso_fs!r}, expected the empty tmpfs")
+        if "netboot" in name:
+            check_netboot(vm)
+        else:
+            check_nixos(vm, name, result, allow_degraded, copytoram)
         result["ok"] = True
     except Failure as e:
         result["error"] = str(e)
