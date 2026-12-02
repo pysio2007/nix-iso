@@ -88,19 +88,19 @@ let
   drbl = fetchFromGitHub {
     owner = "stevenshiau";
     repo = "drbl";
-    rev = "v5.11.25";
-    hash = "sha256-i1ibCVYhKeoffpg7f1Q5u4LaNb5R17Q6B7lkMJ0nXYc=";
+    rev = "v5.11.27";
+    hash = "sha256-USRzYdfzL4SJ6vvBaPoLJxe7tp+PwH6rTetUjFBYh8c=";
   };
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "clonezilla";
-  version = "5.21.2";
+  version = "5.21.11";
 
   src = fetchFromGitHub {
     owner = "stevenshiau";
     repo = "clonezilla";
     rev = "v${finalAttrs.version}";
-    hash = "sha256-WHpB06QFnkpiBwnyJ9K3c7e6Al3stFG8wAuTuUPut1o=";
+    hash = "sha256-Uk3YJ/A9v6kXCiiPlUtOqQVXgMQZGH4+y7K5rccETEY=";
   };
 
   nativeBuildInputs = [

@@ -13,11 +13,11 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "nvidia-mft";
-  version = "4.36.0-147";
+  version = "4.38.0-134";
 
   src = fetchurl {
     url = "https://www.mellanox.com/downloads/MFT/mft-${finalAttrs.version}-x86_64-deb.tgz";
-    hash = "sha256-ltMktnHOyjXpintHqlo2wc+xMAUcjLC1/VpHLiQK6q8=";
+    hash = "sha256-gUrMFX2L53XVpfyQVu8OlmC4YMLX/trreW6di4Q8nDw=";
   };
 
   nativeBuildInputs = [
@@ -44,9 +44,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p $out/lib
+    mkdir -p $out
     cp -a root/usr/{bin,lib64,share,include} $out/
-    cp -a root/usr/lib/x86_64-linux-gnu/. $out/lib/
     cp -a root/etc $out/etc
     rm $out/bin/mft_uninstall.sh
 
